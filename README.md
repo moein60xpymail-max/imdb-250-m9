@@ -1,21 +1,19 @@
-# IMDb 250 M9
+# IMDb 250 M9 — اپ (نسخه 1.0.0)
 
-Telegram bot for tracking personal progress and ratings across IMDb Top 250.
+یک وب‌اپ نصب‌شدنی (PWA) که بدون سرور و بدون تلگرام کار می‌کند. داده‌ها در حافظهٔ خود دستگاه ذخیره می‌شوند.
 
-## Runtime
-- Python 3.13
-- python-telegram-bot 21.10
-- PostgreSQL
+## اجرا
+- روی کامپیوتر: فایل `index.html` را در Chrome یا Edge باز کن.
+- روی گوشی: پوشهٔ برنامه را در یک هاست ایستای رایگان بگذار (GitHub Pages، Cloudflare Pages یا Netlify) و آدرس را در Chrome باز کن؛ بعد «Add to Home screen».
 
-## Run
-```bash
-python main.py
-```
+## داده‌های اولیه
+۳۳ فیلم از Notion همراه با ۱۰ امتیاز، امتیاز نهایی، ۴ فصل به ترتیب خودت و نامزدی/مدال‌ها آماده است. رتبه‌های IMDb این فیلم‌ها از Notion قدیمی است؛ با «همگام‌سازی فهرست» یا وارد کردن فهرست ۲۵۰ فیلم به‌روز می‌شوند.
 
-## Environment variables
-- `BOT_TOKEN`: Telegram bot token; configure only in Runflare.
-- `DATABASE_URL`: PostgreSQL connection string; configure in Runflare.
-- `LOG_LEVEL`: optional, defaults to `INFO`.
+## بات تلگرام
+در بات: منوی بکاپ ← خروجی JSON. سپس در اپ: بیشتر ← داده‌ها و بکاپ ← انتخاب همان فایل. امتیازها، وضعیت دیدن، تاریخ‌ها، نقدها، فصل‌ها و جوایز وارد می‌شوند. تاریخچهٔ تغییر امتیاز و گردونه وارد نمی‌شود.
 
-The shared movie catalogue is separate from each user's private watch status, ratings, and notes.
-The 250 movie records will be imported from a verified source in a later step.
+## بکاپ
+حتماً گاهی «خروجی JSON» بگیر. پاک‌شدن داده‌های مرورگر یعنی پاک‌شدن داده‌های اپ.
+
+## آزمون
+`node tests/test_core.js`
