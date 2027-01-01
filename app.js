@@ -1,12 +1,15 @@
 (function () {
   "use strict";
-  const C = window.M9Core, KEY = "m9app";
+  const C = window.M9Core;
+  const PROFILES = (() => { try { const p = JSON.parse(localStorage.getItem("m9profiles") || "[]"); return p.length ? p : ["اصلی"]; } catch (e) { return ["اصلی"]; } })();
+  const CUR = PROFILES.includes(localStorage.getItem("m9current")) ? localStorage.getItem("m9current") : PROFILES[0];
+  const KEY = CUR === "اصلی" ? "m9app" : "m9app:" + CUR;
   const SRC_API = "https://imdb-top250.mmdju.workers.dev/top250";
   const SRC_GH = "https://raw.githubusercontent.com/crazyuploader/IMDb-Top-50/main/data/top250/movies.json";
   let S = load(), syncing = false, autoTried = false;
   const $app = document.getElementById("app"), $title = document.getElementById("title");
   const mv = { q: "", status: "all", genre: "", decade: "", sort: "rank", limit: 60 };
-  const rk = { field: "m9", dir: "d" }, cmp = { a: "", b: "" }, scmp = { a: 1, b: 2 };
+  const rk = { field: "m9", dir: "d" }, pk = { a: "", b: "", sadd: "", lk: "" }, scmp = { a: 1, b: 2 };
   const wheel = { mode: "smart", genre: "", decade: "", status: "unwatched", busy: false, picked: null };
   const rs = { q: "", sec: "", tone: "" }, sf = {};
   let importScale = 5;
@@ -52,6 +55,17 @@
   const genresAll = () => [...new Set(movies().flatMap((m) => m.genres || []))].sort();
   const decadesAll = () => [...new Set(movies().filter((m) => m.year).map((m) => Math.floor(m.year / 10) * 10))].sort();
   const opts = (arr, cur, first, fmt) => `<option value="">${first}</option>` + arr.map((x) => `<option value="${esc(x)}" ${String(cur) === String(x) ? "selected" : ""}>${esc(fmt ? fmt(x) : x)}</option>`).join("");
+  const SCOPE = { all: () => true, free: (m) => U(m.id).status === "watched" && !C.seasonOf(S, m.id), cat: (m) => /^tt\d+$/.test(m.id) };
+  function picker(key, ph, scope) {
+    const m = pk[key] && S.movies[pk[key]];
+    return `<div class="pick" data-scope="${scope}">${m ? `<div class="picked"><span><b>${esc(m.title)}</b> (${m.year || "—"})</span><button class="sm" data-act="unpick" data-k="${key}">✕</button></div>`
+      : `<input type="search" data-pki="${key}" placeholder="${ph}" autocomplete="off" enterkeyhint="search"><div class="pick-res" id="pr-${key}"></div>`}</div>`;
+  }
+  function pickResults(key, q, scope) {
+    const box = document.getElementById("pr-" + key); if (!box) return;
+    const rows = C.matchMovies(S, q, SCOPE[scope] || SCOPE.all, 8);
+    box.innerHTML = rows.map((m) => `<button class="pitem" data-act="pick" data-k="${key}" data-id="${esc(m.id)}">${esc(m.title)} <small>(${m.year || "—"})${m.rank ? " · #" + m.rank : ""}</small></button>`).join("") || '<p class="mut">چیزی پیدا نشد</p>';
+  }
   const bar = (v, max) => `<div class="bar"><i style="width:${Math.min(100, ((v || 0) / max) * 100)}%"></i></div>`;
 
   // ---------- home ----------
@@ -59,6 +73,8 @@
     const st = C.stats(S), done = C.newlyCompleted(S), total = movies().filter((m) => m.rank).length;
     const last = S.seasons[S.seasons.length - 1] || [];
     return { title: "IMDb 250 M9", html: `
+      ${CUR !== "اصلی" ? `<p class="mut">👤 پروفایل: ${esc(CUR)}</p>` : ""}
+      ${!movies().length ? `<div class="card ok"><h2>👋 خوش آمدی!</h2><p>این اپ داده‌های خودت را فقط روی همین گوشی نگه می‌دارد و با هیچ‌کس به اشتراک نمی‌گذارد. برای شروع فهرست ۲۵۰ فیلم را بگیر؛ اگر قبلاً داده‌ای داری (بکاپ اپ یا بات) وارد کن.</p></div>` : ""}
       ${total < 200 ? `<div class="card warn"><b>فهرست ۲۵۰ فیلم کامل نیست (${total} فیلم).</b><p class="mut">با «همگام‌سازی» همه‌ی فیلم‌ها و پوسترها دریافت می‌شود، یا بکاپ بات را وارد کن.</p><div class="acts"><button class="pri" data-act="sync">🔄 همگام‌سازی</button><a href="#/data"><button>📥 وارد کردن بکاپ</button></a></div></div>` : ""}
       ${done.map((n) => `<div class="card ok"><b>🎉 فصل ${n} کامل شد!</b><p class="mut">هر ۱۰ فیلم دیده و امتیازدهی شدند؛ وقت ثبت جوایز است.</p><div class="acts"><a href="#/season/${n}"><button class="pri">ثبت جوایز</button></a><button data-act="ann" data-n="${n}">متوجه شدم</button></div></div>`).join("")}
       <div class="grid"><div class="stat"><b>${st.watched}</b>دیده‌شده از ${total || st.total}</div><div class="stat"><b>${st.avgFinal != null ? num(st.avgFinal, 2) : "—"}</b>میانگین نهایی</div>
@@ -70,10 +86,9 @@
 
   // ---------- movies ----------
   function filteredMovies() {
-    const q = C.norm(mv.q);
     const list = movies().filter((m) => {
       const u = U(m.id);
-      if (q && !C.norm(m.title + " " + (m.title_fa || "") + " " + (m.director || "")).includes(q) && !String(m.year).includes(q)) return false;
+      if (mv.q && !C.tokensMatch(`${m.title} ${m.title_fa || ""} ${m.director || ""} ${m.year || ""}`, mv.q)) return false;
       if (mv.genre && !(m.genres || []).includes(mv.genre)) return false;
       if (mv.decade && (!m.year || Math.floor(m.year / 10) * 10 !== Number(mv.decade))) return false;
       return { all: true, watched: u.status === "watched", watchlist: u.status === "watchlist", unwatched: u.status !== "watched", rated: u.final != null }[mv.status];
@@ -131,7 +146,7 @@
       <div class="card"><h2>🏅 جوایز</h2>${C.AW_FIELDS.map(([k, l, i]) => `<div class="field"><label>${i} ${l}</label><select data-aw="${k}"><option value="">—</option><option value="nom" ${k in u.aw && !u.aw[k] ? "selected" : ""}>✨ نامزد</option>
         ${["gold", "silver", "bronze"].map((md) => `<option value="${md}" ${u.aw[k] === md ? "selected" : ""}>${{ gold: "🥇 طلا", silver: "🥈 نقره", bronze: "🥉 برنز" }[md]}</option>`).join("")}</select></div>`).join("")}</div>
       <div class="card"><h2>📈 تاریخچه‌ی امتیازها</h2>${hist.map((h) => `<div class="hist"><small>${esc((h.t || "").slice(0, 16).replace("T", " "))}</small> ${esc(C.LABEL[h.field] || h.field)}: ${num(h.old)} ← <b>${num(h.new)}</b></div>`).join("") || '<p class="mut">—</p>'}</div>
-      ${custom && targets.length ? `<div class="card"><h3>پیوند با فیلم فهرست IMDb</h3><p class="mut">اگر این فیلم در فهرست ۲۵۰ هست ولی با نام دیگری آمده، اینجا وصلش کن؛ امتیازها و فصل منتقل می‌شوند.</p><select id="lk">${targets.map((x) => `<option value="${esc(x.id)}">#${x.rank || "—"} ${esc(x.title)} (${x.year || ""})</option>`).join("")}</select><button data-act="link" style="margin-top:8px">پیوند بده</button></div>` : ""}
+      ${custom && targets.length ? `<div class="card"><h3>پیوند با فیلم فهرست IMDb</h3><p class="mut">اگر این فیلم در فهرست ۲۵۰ هست ولی با نام دیگری آمده، اینجا وصلش کن؛ امتیازها و فصل منتقل می‌شوند.</p>${picker("lk", "🔍 جستجوی فیلم فهرست…", "cat")}${pk.lk ? `<button data-act="link" style="margin-top:8px">پیوند بده</button>` : ""}</div>` : ""}
       <button class="bad" data-act="delmovie">🗑 حذف این فیلم از برنامه</button>` };
   }
   function heroHtml(m) {
@@ -147,21 +162,33 @@
     return { title: "فصل‌ها", html: (S.seasons.map((_, i) => { const f = C.seasonInfo(S, i);
       return `<a class="row" href="#/season/${f.n}"><span class="rank">${f.n}</span><span class="t"><b>فصل ${f.n}${f.name ? " — " + esc(f.name) : ""}</b><small>${f.size}/${C.SEASON_SIZE} فیلم · دیده ${f.watched} · امتیازدار ${f.rated}${f.avg != null ? " · میانگین " + num(f.avg, 2) : ""}</small>${bar(f.rated, C.SEASON_SIZE)}</span>${f.complete ? "🎉" : ""}</a>`; }).join("") || '<p class="mut">هنوز فصلی ندارید.</p>') +
       `<div class="acts" style="margin:10px 0"><a href="#/scmp"><button>⚖️ مقایسه‌ی دو فصل</button></a></div>
-      <div class="card"><h3>افزودن فیلم دیده‌شده به فصل جاری</h3>${free.length ? `<select id="sadd">${free.map((m) => `<option value="${esc(m.id)}">${esc(m.title)} (${m.year || ""})</option>`).join("")}</select><button class="pri" data-act="saddgo" style="margin-top:8px">افزودن</button>` : '<p class="mut">فیلم دیده‌شده‌ی بدون فصل وجود ندارد.</p>'}</div>` };
+      <div class="card"><h3>افزودن فیلم دیده‌شده به فصل جاری</h3>${free.length ? `${picker("sadd", "🔍 جستجوی فیلم دیده‌شده…", "free")}${pk.sadd ? `<button class="pri" data-act="saddgo" style="margin-top:8px">افزودن به فصل جاری</button>` : ""}` : '<p class="mut">فیلم دیده‌شده‌ی بدون فصل وجود ندارد.</p>'}</div>` };
   }
   function vSeason(n) {
     const i = Number(n) - 1, ids = S.seasons[i]; if (!ids) return { title: "فصل", html: "<p>فصل پیدا نشد.</p>" };
     const f = C.seasonInfo(S, i), rows = C.seasonRanking(S, i, "final");
     const best = C.AW_FIELDS.map(([k, l, ic]) => { const r = C.seasonRanking(S, i, k)[0]; return r ? `<div class="line"><span>${ic} ${l}</span><a href="${link(r.m.id)}" style="color:var(--fg)">${esc(r.m.title)}</a><b>${num(r.v, 2)}</b></div>` : ""; }).join("");
-    const plans = C.AW_FIELDS.map(([k, l, ic]) => { const p = C.awardPlan(S, i, k); if (!p.rows.length) return "";
-      return `<div class="line"><span>${ic} ${l}</span><span class="mut" style="flex:1">${p.ambiguous ? "⚠️ تساوی؛ دستی در صفحه‌ی فیلم" : "۳ نامزد خودکار"}</span>${p.ambiguous ? "" : `<button class="sm" data-act="plan" data-n="${f.n}" data-f="${k}">ثبت</button>`}</div>`; }).join("");
+    const plans = C.AW_FIELDS.map(([k]) => awBlock(i, k, false)).join("");
     return { title: "فصل " + n, html: `<div class="card"><h2>📅 فصل ${f.n}${f.name ? " — " + esc(f.name) : ""}</h2><p class="mut">${f.size}/${C.SEASON_SIZE} فیلم · دیده ${f.watched} · امتیازدار ${f.rated}${f.start ? " · شروع " + f.start : ""}${f.end ? " · پایان " + f.end : ""}${f.avg != null ? " · میانگین " + num(f.avg, 2) : ""}</p>${bar(f.rated, C.SEASON_SIZE)}
         <div class="field"><label>نام فصل</label><input type="text" id="sname" value="${esc(f.name)}" placeholder="اختیاری" style="width:60%;text-align:start"></div></div>
       <div class="card"><h2>🎞 فیلم‌ها (به ترتیب انتخاب)</h2>${ids.map((id, j) => { const m = S.movies[id]; return m ? `<div class="row"><span class="rank">${j + 1}</span><a class="t" href="${link(id)}" style="color:inherit;text-decoration:none"><b>${esc(m.title)}</b><small>${m.year || ""} · ${STATUS[U(id).status]} · 💠 ${num(U(id).final)}</small></a>
         <button class="sm" data-act="up" data-id="${esc(id)}">↑</button><button class="sm" data-act="down" data-id="${esc(id)}">↓</button><button class="sm bad" data-act="rmseason" data-id="${esc(id)}">✕</button></div>` : ""; }).join("")}</div>
       <div class="card"><h2>🏆 رتبه‌بندی فصل</h2>${rows.map((r, j) => `<a class="row" href="${link(r.m.id)}"><span class="rank">${j + 1}</span><span class="t"><b>${esc(r.m.title)}</b></span><span class="badge gold">${num(r.v)}</span></a>`).join("") || '<p class="mut">—</p>'}</div>
       <div class="card"><h2>⭐ بهترین‌ها در هر دسته</h2>${best || '<p class="mut">—</p>'}</div>
-      <div class="card"><h2>🥇 ثبت جوایز فصل</h2><p class="mut">نامزدها و مدال‌ها از روی امتیاز پیشنهاد می‌شوند؛ در تساوی خودت در صفحه‌ی فیلم تصمیم می‌گیری.</p>${plans}</div>` };
+      <div class="card"><h2>🥇 نامزدها و مدال‌ها</h2><p class="mut">هر دسته را باز کن؛ «پیشنهاد خودکار» نامزدها و مدال‌ها را از روی امتیاز می‌گذارد، یا خودت برای هر فیلم انتخاب کن. هر مدال فقط به یک فیلم می‌رسد.</p>${plans}</div>` };
+  }
+  const MEDAL_ICON = { gold: "🥇", silver: "🥈", bronze: "🥉", "": "✨" };
+  function awBlock(i, field, open) {
+    const def = C.AW_FIELDS.find((f) => f[0] === field), ids = S.seasons[i] || [];
+    const rows = ids.map((id) => ({ id, m: S.movies[id], v: C.fieldValue(S, id, field) })).filter((r) => r.m).sort((x, y) => (y.v ?? -1) - (x.v ?? -1));
+    if (!rows.some((r) => r.v != null)) return "";
+    const p = C.awardPlan(S, i, field), given = ids.filter((id) => field in U(id).aw);
+    const gold = ids.find((id) => U(id).aw[field] === "gold"), sum = gold ? `🥇 ${esc(S.movies[gold].title)}` : given.length ? `${given.length} نامزد` : "ثبت نشده";
+    return `<details id="aw-${field}" ${open ? "open" : ""}><summary>${def[2]} ${def[1]} <small class="mut">— ${sum}</small></summary>
+      ${p.ambiguous ? `<p class="bad">⚠️ در امتیازها تساوی هست؛ مدال‌ها را خودت بده.</p>` : ""}
+      <button class="sm" data-act="plan" data-n="${i + 1}" data-f="${field}">✨ پیشنهاد خودکار</button>
+      ${rows.map((r) => `<div class="field"><label>${esc(r.m.title)} <small class="mut">${r.v != null ? num(r.v, 2) : "—"}</small></label>
+        <select data-sa="${field}" data-id="${esc(r.id)}" style="width:auto"><option value="">—</option>${Object.entries(MEDAL_ICON).map(([k, ic]) => `<option value="${k || "nom"}" ${field in U(r.id).aw && U(r.id).aw[field] === k ? "selected" : ""}>${ic} ${{ gold: "طلا", silver: "نقره", bronze: "برنز", "": "نامزد" }[k]}</option>`).join("")}</select></div>`).join("")}</details>`;
   }
   function vSeasonCmp() {
     const sel = (id, v) => `<select id="${id}">${S.seasons.map((_, i) => `<option value="${i + 1}" ${Number(v) === i + 1 ? "selected" : ""}>فصل ${i + 1}</option>`).join("")}</select>`;
@@ -233,15 +260,13 @@
       <div class="card"><h2>فهرست تماشا</h2>${watched.map((m) => movieRow(m, `<span class="badge">${U(m.id).watched_at || "بدون تاریخ"}</span>`)).join("")}</div>` };
   }
   function vCompare() {
-    const o = movies().filter((m) => { const u = U(m.id); return u.final != null || Object.keys(u.scores).length; }).sort((a, b) => a.title.localeCompare(b.title));
-    const sel = (id, v) => `<select id="${id}"><option value="">انتخاب فیلم…</option>${o.map((m) => `<option value="${esc(m.id)}" ${v === m.id ? "selected" : ""}>${esc(m.title)} (${m.year || ""})</option>`).join("")}</select>`;
     let table = "";
-    if (cmp.a && cmp.b && S.movies[cmp.a] && S.movies[cmp.b]) {
-      const rows = [["technical", "📐 امتیاز فنی"], ...C.CATS.map(([k, l, i]) => [k, i + " " + l]), ["final", "💠 امتیاز نهایی"]].map(([k, l]) => { const a = C.fieldValue(S, cmp.a, k), b = C.fieldValue(S, cmp.b, k), w = a != null && b != null && a !== b ? (a > b ? "a" : "b") : "";
+    if (pk.a && pk.b && S.movies[pk.a] && S.movies[pk.b]) {
+      const rows = [["technical", "📐 امتیاز فنی"], ...C.CATS.map(([k, l, i]) => [k, i + " " + l]), ["final", "💠 امتیاز نهایی"]].map(([k, l]) => { const a = C.fieldValue(S, pk.a, k), b = C.fieldValue(S, pk.b, k), w = a != null && b != null && a !== b ? (a > b ? "a" : "b") : "";
         return `<tr><td>${l}</td><td class="${w === "a" ? "win" : ""}">${a != null ? num(a, 2) : "—"}</td><td class="${w === "b" ? "win" : ""}">${b != null ? num(b, 2) : "—"}</td></tr>`; }).join("");
-      table = `<table><tr><th></th><th>${esc(S.movies[cmp.a].title)}</th><th>${esc(S.movies[cmp.b].title)}</th></tr>${rows}</table>`;
+      table = `<table><tr><th></th><th>${esc(S.movies[pk.a].title)}</th><th>${esc(S.movies[pk.b].title)}</th></tr>${rows}</table>`;
     }
-    return { title: "مقایسه", html: `<div class="card">${sel("ca", cmp.a)}<div style="height:8px"></div>${sel("cb", cmp.b)}</div><div class="card">${table || '<p class="mut">دو فیلم را انتخاب کن. معیارهای ثبت‌نشده با «—» نشان داده می‌شوند.</p>'}</div>` };
+    return { title: "مقایسه", html: `<div class="card"><p class="mut">نام فیلم را بنویس؛ هر کلمه‌ی بیشتر، نتیجه را محدودتر می‌کند.</p>${picker("a", "🔍 فیلم اول…", "all")}<div style="height:8px"></div>${picker("b", "🔍 فیلم دوم…", "all")}</div><div class="card">${table || '<p class="mut">دو فیلم را انتخاب کن. معیارهای ثبت‌نشده با «—» نشان داده می‌شوند.</p>'}</div>` };
   }
 
   // ---------- wheel ----------
@@ -273,6 +298,7 @@
         ${un ? `<p class="mut" style="margin-top:8px">${un} فیلم شخصی هنوز به فهرست IMDb وصل نشده‌اند (مثلاً نام متفاوت). در صفحه‌ی هر فیلم «پیوند با فیلم فهرست» هست.</p>` : ""}</div>
       <div class="card"><h2>📥 وارد کردن فایل</h2><p class="mut">بکاپ بات تلگرام (JSON؛ شامل کل فهرست و همه‌ی داده‌ها)، بکاپ همین اپ، امتیازها (CSV؛ حتی خروجی Notion) یا فهرست فیلم‌ها. نوع فایل خودکار شناسایی می‌شود.</p>
         <div class="field"><label>مقیاس امتیاز در CSV</label><select id="isc" style="width:auto"><option value="5" ${importScale === 5 ? "selected" : ""}>۰ تا ۵ (×۲)</option><option value="10" ${importScale === 10 ? "selected" : ""}>۰ تا ۱۰</option></select></div><input type="file" id="file" accept=".json,.csv,text/csv,application/json"></div>
+      <div class="card"><h2>🔒 حریم خصوصی و انتقال</h2><p class="mut">داده‌ها فقط در مرورگر همین دستگاه ذخیره می‌شوند و جایی ارسال نمی‌شوند. هرکس لینک برنامه را باز کند، برنامه‌ی خالی خودش را می‌بیند. برای انتقال به گوشی دیگر: «بکاپ کامل» را بگیر، برای خودت بفرست و در گوشی دیگر «وارد کردن فایل» را بزن.</p></div>
       <div class="card"><h2>💾 خروجی</h2><div class="acts"><button class="pri" data-act="export">بکاپ کامل (JSON)</button><button data-act="exportcsv">امتیازها (CSV)</button><button data-act="report">گزارش HTML/PDF</button></div></div>` };
   }
   function vSettings() {
@@ -280,7 +306,10 @@
       <div class="field"><label>تعداد نامزدهای هر جایزه</label><select id="nm" style="width:auto">${[3, 4, 5].map((n) => `<option ${S.settings.nominees === n ? "selected" : ""}>${n}</option>`).join("")}</select></div>
       <div class="field"><label>همگام‌سازی خودکار هنگام باز کردن (اگر فهرست ناقص باشد)</label><input type="checkbox" id="as" ${S.settings.autoSync !== false ? "checked" : ""} style="width:auto"></div></div>
       <div class="card"><h2>🖼 TMDB (اختیاری)</h2><p class="mut">برای پوستر با کیفیت، عنوان و خلاصه‌ی فارسی. توکن «API Read Access Token» یا کلید API حساب TMDB خودت را بگذار؛ فقط روی همین دستگاه می‌ماند.</p><input type="text" id="tm" value="${esc(S.settings.tmdb || "")}" placeholder="توکن یا کلید" style="direction:ltr"></div>
-      <div class="card"><button class="bad" data-act="reset">بازگشت به داده‌های اولیه (Notion)</button></div>` };
+      <div class="card"><h2>👤 پروفایل</h2><p class="mut">هر گوشی خودش داده‌ی جدا دارد. اگر چند نفر از یک مرورگر استفاده می‌کنند، برای هرکس یک پروفایل جدا بساز.</p>
+        <select id="prof">${PROFILES.map((p) => `<option ${p === CUR ? "selected" : ""}>${esc(p)}</option>`).join("")}</select>
+        <div class="acts" style="margin-top:8px"><button data-act="newprof">➕ پروفایل جدید</button>${CUR !== "اصلی" ? `<button class="bad" data-act="delprof">حذف این پروفایل</button>` : ""}</div></div>
+      <div class="card"><button class="bad" data-act="reset">🗑 پاک‌کردن همه‌ی داده‌های این پروفایل</button></div>` };
   }
   function vHelp() {
     const t = [["🎞 فیلم‌ها", "فهرست ۲۵۰ فیلم با فیلتر (وضعیت، ژانر، دهه) و مرتب‌سازی، تغییر رتبه IMDb و صفحه‌ی فیلم با پوستر. در صفحه‌ی فیلم: وضعیت و تاریخ، ۱۰ معیار، امتیاز نهایی جدا، پرونده‌ی نقد با لحن، تاریخچه‌ها، جوایز و فصل."],
@@ -321,6 +350,8 @@
     const el = e.target.closest("[data-act]"); if (!el) return;
     const a = el.dataset.act, v = el.dataset.v, id = el.dataset.id || curId();
     switch (a) {
+      case "pick": pk[el.dataset.k] = id; route(); break;
+      case "unpick": pk[el.dataset.k] = ""; route(); setTimeout(() => { const i = document.querySelector(`[data-pki="${el.dataset.k}"]`); if (i) i.focus(); }, 60); break;
       case "status": mv.status = v; mv.limit = 60; route(); break;
       case "more": mv.limit += 60; document.getElementById("list").innerHTML = listHtml(); break;
       case "addmovie": { const t = document.getElementById("nt").value.trim(), y = Number(C.latin(document.getElementById("ny").value)) || null; if (!t) return toast("نام فیلم را بنویس."); const m = C.addMovie(S, { title: t, year: y }); save(); go(link(m.id)); break; }
@@ -330,8 +361,8 @@
       case "unseason": case "rmseason": C.removeFromSeason(S, id); save(); route(); break;
       case "up": C.moveInSeason(S, id, -1); save(); route(); break;
       case "down": C.moveInSeason(S, id, 1); save(); route(); break;
-      case "saddgo": C.addToSeason(S, document.getElementById("sadd").value); save(); route(); break;
-      case "plan": { const ok = C.applyAwardPlan(S, Number(el.dataset.n) - 1, el.dataset.f); save(); toast(ok ? "ثبت شد" : "تساوی دارد؛ دستی ثبت کن"); route(); break; }
+      case "saddgo": if (pk.sadd) { C.addToSeason(S, pk.sadd); pk.sadd = ""; save(); route(); } break;
+      case "plan": { const n = Number(el.dataset.n) - 1, f = el.dataset.f, ok = C.applyAwardPlan(S, n, f); save(); toast(ok ? "ثبت شد" : "تساوی دارد؛ دستی انتخاب کن"); document.getElementById("aw-" + f).outerHTML = awBlock(n, f, true); break; }
       case "ann": S.announced.push(Number(el.dataset.n)); save(); route(); break;
       case "rdir": rk.dir = v; route(); break;
       case "m9up": C.moveM9(S, id, -1); save(); route(); break;
@@ -341,8 +372,8 @@
       case "spin": spin(); break;
       case "tone": { const sec = el.dataset.sec; C.setReview(S, curId(), sec, { tone: v || null }); save(); document.getElementById("rv-" + sec).innerHTML = revHtml(curId(), C.SECTIONS.find((s) => s[0] === sec)); break; }
       case "restore": C.restoreReview(S, curId(), Number(el.dataset.i)); save(); toast("بازگردانی شد"); route(); break;
-      case "link": if (C.linkMovie(S, curId(), document.getElementById("lk").value)) { save(); toast("پیوند خورد"); go(link(document.getElementById("lk").value)); } break;
-      case "cmpwith": cmp.a = curId(); break;
+      case "link": { const to = pk.lk; if (to && C.linkMovie(S, curId(), to)) { pk.lk = ""; save(); toast("پیوند خورد"); go(link(to)); } break; }
+      case "cmpwith": pk.a = curId(); pk.b = ""; break;
       case "dosearch": route(); break;
       case "clearsearch": Object.keys(sf).forEach((k) => delete sf[k]); route(); break;
       case "delmovie": if (confirm("این فیلم و همه‌ی امتیازها و نقدش حذف شود؟")) { C.removeFromSeason(S, id); delete S.movies[id]; delete S.user[id]; save(); go("#/movies"); } break;
@@ -350,24 +381,27 @@
       case "exportcsv": download("m9-scores.csv", C.csvScores(S), "text/csv"); break;
       case "report": download("m9-report.html", C.htmlReport(S), "text/html"); toast("فایل را باز کن و Print ← Save as PDF"); break;
       case "sync": await syncList(false); break;
-      case "reset": if (confirm("همه‌ی تغییرات پاک و داده‌های اولیه برگردانده شود؟ (قبلش بکاپ بگیر)")) { S = C.fromSeed(window.M9_SEED); save(); toast("برگردانده شد"); route(); } break;
+      case "reset": if (confirm("همه‌ی داده‌های این پروفایل پاک شود؟ (قبلش بکاپ بگیر)")) { S = C.fromSeed(window.M9_SEED); save(); toast("پاک شد"); route(); } break;
+      case "newprof": { const name = (prompt("نام پروفایل جدید:") || "").trim(); if (name && !PROFILES.includes(name)) { PROFILES.push(name); localStorage.setItem("m9profiles", JSON.stringify(PROFILES)); localStorage.setItem("m9current", name); location.hash = "#/"; location.reload(); } break; }
+      case "delprof": if (CUR !== "اصلی" && confirm(`پروفایل «${CUR}» و همه‌ی داده‌هایش حذف شود؟`)) { localStorage.removeItem(KEY); localStorage.setItem("m9profiles", JSON.stringify(PROFILES.filter((p) => p !== CUR))); localStorage.setItem("m9current", "اصلی"); location.hash = "#/"; location.reload(); } break;
     }
   });
-  document.addEventListener("input", (e) => { if (e.target.id === "q") { mv.q = e.target.value; mv.limit = 60; document.getElementById("list").innerHTML = listHtml(); } else if (e.target.dataset.rs === "q") { rs.q = e.target.value; clearTimeout(input.h); input.h = setTimeout(route, 350); } });
+  document.addEventListener("input", (e) => { if (e.target.dataset.pki) pickResults(e.target.dataset.pki, e.target.value, e.target.closest(".pick").dataset.scope); else if (e.target.id === "q") { mv.q = e.target.value; mv.limit = 60; document.getElementById("list").innerHTML = listHtml(); } else if (e.target.dataset.rs === "q") { rs.q = e.target.value; clearTimeout(input.h); input.h = setTimeout(route, 350); } });
   function input() {}
+  document.addEventListener("focusin", (e) => { if (e.target.dataset && e.target.dataset.pki) pickResults(e.target.dataset.pki, e.target.value, e.target.closest(".pick").dataset.scope); });
   document.addEventListener("change", (e) => {
     const t = e.target, id = curId(), d = t.dataset;
     if (t.id === "sort") { mv.sort = t.value; document.getElementById("list").innerHTML = listHtml(); }
     else if (t.id === "fg") { mv.genre = t.value; document.getElementById("list").innerHTML = listHtml(); }
     else if (t.id === "fd") { mv.decade = t.value; document.getElementById("list").innerHTML = listHtml(); }
     else if (t.id === "rf") { rk.field = t.value; route(); }
-    else if (t.id === "ca" || t.id === "cb") { cmp[t.id === "ca" ? "a" : "b"] = t.value; route(); }
     else if (t.id === "sa" || t.id === "sb") { scmp[t.id === "sa" ? "a" : "b"] = Number(t.value); route(); }
     else if (t.id === "sc") { S.settings.scale = Number(t.value); save(); toast("ذخیره شد"); }
     else if (t.id === "nm") { S.settings.nominees = Number(t.value); save(); toast("ذخیره شد"); }
     else if (t.id === "as") { S.settings.autoSync = t.checked; save(); }
     else if (t.id === "tm") { S.settings.tmdb = t.value.trim(); Object.values(S.movies).forEach((m) => delete m.tmdb); save(); toast("ذخیره شد"); }
     else if (t.id === "isc") importScale = Number(t.value);
+    else if (t.id === "prof") { localStorage.setItem("m9current", t.value); location.hash = "#/"; location.reload(); }
     else if (t.id === "sname") { const n = Number(location.hash.split("/")[2]); if (t.value.trim()) S.seasonNames[n] = t.value.trim(); else delete S.seasonNames[n]; save(); toast("ذخیره شد"); }
     else if (t.id === "wd") { const u = C.ensureUser(S, id); u.watched_at = t.value || null; if (t.value) u.status = "watched"; save(); }
     else if (d.sf) { sf[d.sf] = t.value.trim(); route(); }
@@ -379,7 +413,8 @@
       const val = r.clear ? null : r.value; if (d.score === "final") C.setFinal(S, id, val); else C.setScore(S, id, d.score, val);
       const u = C.ensureUser(S, id); if (val != null && !u.status) C.setStatus(S, id, "watched", today());
       save(); document.getElementById("sum").innerHTML = summary(id); t.value = C.toInput(val, S.settings.scale);
-    } else if (d.aw) { const v = t.value; C.setAward(S, id, d.aw, v === "" ? null : v === "nom" ? "" : v); save(); }
+    } else if (d.sa) { const n = Number(location.hash.split("/")[2]) - 1, v = t.value; C.setSeasonAward(S, n, d.sa, d.id, v === "" ? null : v === "nom" ? "" : v); save(); document.getElementById("aw-" + d.sa).outerHTML = awBlock(n, d.sa, true); }
+    else if (d.aw) { const v = t.value; C.setAward(S, id, d.aw, v === "" ? null : v === "nom" ? "" : v); save(); }
     else if (d.rev) { C.setReview(S, id, d.rev, { body: t.value }); save(); toast("نقد ذخیره شد"); }
     else if (d.notes) { C.ensureUser(S, id).notes = t.value; save(); }
     else if (t.id === "file") importFile(t.files[0]);
@@ -397,7 +432,7 @@
       const text = await file.text(); let msg; const tt = text.trim();
       if (/\.json$/i.test(file.name) || tt.startsWith("{") || tt.startsWith("[")) {
         const d = JSON.parse(text);
-        if (d && d.format === "m9-app") { if (!confirm("همه‌ی داده‌ی فعلی با این بکاپ جایگزین شود؟")) return; S = C.importAppJSON(text); msg = "بکاپ اپ بازیابی شد"; }
+        if (d && d.format === "m9-app") { if (Object.keys(S.user).length && !confirm("همه‌ی داده‌ی فعلی با این بکاپ جایگزین شود؟")) return; S = C.importAppJSON(text); msg = "بکاپ اپ بازیابی شد"; }
         else if (d && d.format === "imdb250-m9-backup") { const r = C.importBotBackup(S, d); msg = `بکاپ بات: ${r.catalogue} فیلم فهرست، ${r.movies} فیلم شخصی، ${r.seasons} فصل، ${r.reviews} نقد`; }
         else { const r = C.mergeCatalogue(S, C.catalogueFromPayload(d)); msg = `فهرست: ${r.added} جدید، ${r.updated} به‌روزرسانی`; }
       } else {

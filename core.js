@@ -152,6 +152,13 @@
   }
 
   // ---- awards ---------------------------------------------------------------------------
+  // val: null = remove, "" = nominee, "gold"/"silver"/"bronze" = medal (one movie per medal inside a season and field)
+  function setSeasonAward(S, i, field, id, val) {
+    const ids = S.seasons[i] || []; if (!ids.includes(id)) return false;
+    if (val === null) { delete ensureUser(S, id).aw[field]; return true; }
+    if (["gold", "silver", "bronze"].includes(val)) ids.forEach((o) => { if (o !== id && getUser(S, o).aw[field] === val) ensureUser(S, o).aw[field] = ""; });
+    ensureUser(S, id).aw[field] = val; return true;
+  }
   function awardPlan(S, i, field, n) {
     n = n || S.settings.nominees || 3;
     const rows = (S.seasons[i] || []).map((id) => ({ id, v: fieldValue(S, id, field) })).filter((r) => r.v != null).sort((a, b) => b.v - a.v);
@@ -225,7 +232,7 @@
   function find(S, c) {
     return Object.values(S.movies).filter((m) => {
       const u = getUser(S, m.id), tech = technical(u.scores).value, s = seasonOf(S, m.id);
-      if (c.q && !norm(m.title + " " + (m.title_fa || "")).includes(norm(c.q))) return false;
+      if (c.q && !tokensMatch(m.title + " " + (m.title_fa || ""), c.q)) return false;
       if (c.rank && !between(m.rank, c.rank)) return false;
       if (c.year && !between(m.year, c.year)) return false;
       if (c.genre && !(m.genres || []).includes(c.genre)) return false;
@@ -353,6 +360,14 @@
     S.wheel_spins.forEach((w) => { if (w.id === fromId) w.id = toId; });
     delete S.movies[fromId]; delete S.user[fromId]; return true;
   }
+  // Every word must appear (in the title, Persian title, director or year): more words narrow the result.
+  function tokensMatch(hay, q) { const h = norm(hay), t = norm(q).split(" ").filter(Boolean); return t.every((w) => h.includes(w)); }
+  function matchMovies(S, q, filter, limit) {
+    const nq = norm(q);
+    const rows = Object.values(S.movies).filter((m) => (!filter || filter(m)) && (!nq || tokensMatch(`${m.title} ${m.title_fa || ""} ${m.director || ""} ${m.year || ""}`, q)));
+    rows.sort((a, b) => (nq ? (norm(b.title).startsWith(nq) - norm(a.title).startsWith(nq)) : 0) || (a.rank ?? 1e6) - (b.rank ?? 1e6) || a.title.localeCompare(b.title));
+    return limit ? rows.slice(0, limit) : rows;
+  }
   const unlinked = (S) => Object.values(S.movies).filter((m) => !validId(m.id) && S.user[m.id] && (S.user[m.id].final != null || Object.keys(S.user[m.id].scores).length));
   function addMovie(S, d) {
     let id = d.id; if (!id) { do { S.counter = (S.counter || 0) + 1; id = "c" + S.counter; } while (S.movies[id]); }
@@ -462,7 +477,7 @@
 
   const api = { CATS, KEYS, AW_FIELDS, LABEL, ICON, SECTIONS, TONES, SEASON_SIZE, latin, norm, num, round1, decode, list, emptyState, fromSeed, migrate, getUser, ensureUser,
     parseInput, toInput, technical, setScore, setFinal, setStatus, setAward, fieldValue, setReview, restoreReview, searchReviews, seasonOf, addToSeason, removeFromSeason,
-    moveInSeason, seasonAvg, seasonInfo, newlyCompleted, seasonRanking, compareSeasons, awardPlan, applyAwardPlan, hall, leaderboard, autoOrder, m9Order, moveM9, m9Auto,
+    moveInSeason, seasonAvg, seasonInfo, newlyCompleted, seasonRanking, compareSeasons, awardPlan, applyAwardPlan, setSeasonAward, tokensMatch, matchMovies, hall, leaderboard, autoOrder, m9Order, moveM9, m9Auto,
     ranking, find, parseRange, linkMovie, unlinked, wheelPool, logSpin, monthly, stats, parseCSV, headerKey, findMovie, addMovie, mergeCatalogue, catalogueFromPayload, enrich, importScores,
     importBotBackup, exportJSON, importAppJSON, csvScores, htmlReport };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.M9Core = api;
