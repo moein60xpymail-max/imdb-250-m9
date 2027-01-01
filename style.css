@@ -37,3 +37,11 @@ table{width:100%;border-collapse:collapse}td,th{padding:7px 6px;border-bottom:1p
 details{margin-bottom:8px}summary{cursor:pointer;padding:6px 0}
 #toast{position:fixed;bottom:80px;inset-inline:0;margin:auto;width:max-content;max-width:90%;background:#000c;padding:8px 16px;border-radius:999px;opacity:0;transition:.25s;pointer-events:none;z-index:9}
 #toast.show{opacity:1}
+
+.th{width:44px;height:64px;object-fit:cover;border-radius:6px;background:var(--card2);flex:none;display:flex;align-items:center;justify-content:center}
+.hero-in{display:flex;gap:12px}.poster{width:120px;height:178px;object-fit:cover;border-radius:10px;background:var(--card2);flex:none;display:flex;align-items:center;justify-content:center;font-size:32px}
+.hero-in h2{margin:0 0 4px}.ph{color:var(--mut)}
+.warn{border-color:#8a6d00;background:#2a2410}.ok{border-color:#1f7a55;background:#10281f}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.hist{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}.hist p{margin:2px 0}
+.up{color:var(--ok)}.dn{color:var(--bad)}.bad{color:var(--bad)}
